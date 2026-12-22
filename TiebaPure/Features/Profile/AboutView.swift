@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct AboutView: View {
-    private let sourceURL = URL(string: "https://github.com/infinityf4p/TiebaPure-iOS")!
-    private let authorURL = URL(string: "https://github.com/infinityf4p")!
+    private let sourceURL = URL(string: "https://github.com/woyaoxingfua/TiebaPure-iOS")!
+    private let upstreamURL = URL(string: "https://github.com/infinityf4p/TiebaPure-iOS")!
+    private let authorURL = URL(string: "https://github.com/woyaoxingfua")!
+    private let upstreamAuthorURL = URL(string: "https://github.com/infinityf4p")!
     private let gplURL = URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!
     private let swiftProtobufLicenseURL = URL(
         string: "https://github.com/apple/swift-protobuf/blob/1.38.1/LICENSE.txt"
@@ -12,16 +14,29 @@ struct AboutView: View {
         Form {
             Section("TiebaPure") {
                 LabeledContent("版本", value: versionText)
-                LabeledContent("项目作者") {
-                    Link("infinityf4p", destination: authorURL)
+                LabeledContent("Fork 维护者") {
+                    Link("woyaoxingfua", destination: authorURL)
                 }
+                LabeledContent("上游作者") {
+                    Link("infinityf4p", destination: upstreamAuthorURL)
+                }
+                Text("本项目 Fork 自 infinityf4p/TiebaPure-iOS，遵循 GPL-3.0-only 许可。")
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("以浏览为主的非官方百度贴吧客户端；登录后支持关注、点赞，以及实验性的发帖与回复。与百度公司及贴吧官方无隶属、授权或认可关系。")
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            Section("本 Fork 新增") {
+                Text("楼中楼图片回复（单条最多 1 张）与 72×72 预览缩略图；楼中楼详情页图片查看；离线保存补全；编辑器支持从剪贴板粘贴图片；签到弹窗与图片预览遮挡修复。")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("开源与许可") {
-                Link("查看 TiebaPure-iOS 源码", destination: sourceURL)
+                Link("查看本 Fork 源码", destination: sourceURL)
                     .accessibilityHint("在浏览器打开本应用源码")
+
+                Link("查看上游 TiebaPure-iOS", destination: upstreamURL)
+                    .accessibilityHint("在浏览器打开上游原始项目")
 
                 NavigationLink {
                     OpenSourceLicenseView(

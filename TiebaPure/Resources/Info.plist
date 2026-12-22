@@ -57,7 +57,7 @@
 		<false/>
 	</dict>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 infinityf4p</string>
+	<string>Copyright © 2026 infinityf4p; Fork maintained by woyaoxingfua</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将您选择的贴吧原图保存到系统照片。</string>
 	<key>UILaunchScreen</key>

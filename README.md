@@ -6,6 +6,8 @@
 
 基于 SwiftUI 的第三方百度贴吧客户端，支持 iOS 16.4 及更高版本。
 
+> 本项目 Fork 自 [infinityf4p/TiebaPure-iOS](https://github.com/infinityf4p/TiebaPure-iOS)，由 [woyaoxingfua](https://github.com/woyaoxingfua) 维护。上游项目作者为 [infinityf4p](https://github.com/infinityf4p)。
+
 ## 截图
 
 <p align="center">
@@ -43,10 +45,21 @@
 - iPad 双栏布局，外观可跟随系统或手动选择浅色 / 深色，支持「减弱动态效果」
 - 深链接 `tiebapure://thread/...`、`tiebapure://forum/...`，以及 Safari 分享菜单中的「用 TiebaPure 打开」
 
+## 本 Fork 新增功能
+
+- 楼中楼图片回复：楼层 / 楼中楼回复支持带图（楼中楼单条最多 1 张），带图回复走 App Protobuf 发图链路
+- 楼中楼图片预览：预览区显示 `[图片]` 占位与 72×72 可点开缩略图，多图合并显示 `[图片×N]`
+- 楼中楼详情图片查看：图片限宽高 200×220，可点开大图查看
+- 离线保存补全：楼中楼预览中的图片也会纳入离线保存 / 媒体缓存
+- 编辑器支持从剪贴板粘贴图片
+- 修复手动签到弹窗及辅助子控制器遮挡导致图片无法放大的问题
+- 修复真实帖子楼中楼图片被服务端降级为 `[图片]` 文本的问题（`PbPage` / `PbFloor` 使用 `26.0.1.0` 客户端版本）
 
 ## 下载
 
 [Releases](https://github.com/infinityf4p/TiebaPure-iOS/releases/latest) 提供已发布版本的 **未签名** IPA，安装前需要使用自己的证书重新签名。
+
+本 Fork 的构建产物可参考下方“构建”自行生成，或使用本 Fork 仓库的 Releases（如有）。
 
 ## 构建
 
@@ -70,6 +83,11 @@ TiebaPure-iOS 以 [GPL-3.0-only](LICENSE) 发布，不提供任何担保。项�
 本项目与百度公司、百度贴吧官方无隶属、授权或认可关系。
 
 “百度”“贴吧”及相关名称与标识归其各自权利人所有。
+
+## 维护者
+
+- [woyaoxingfua](https://github.com/woyaoxingfua)（本 Fork 维护者）
+- [infinityf4p](https://github.com/infinityf4p)（TiebaPure-iOS 原作者）
 
 ## 感谢
 

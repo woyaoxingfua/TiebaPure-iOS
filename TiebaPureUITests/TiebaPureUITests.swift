@@ -3507,11 +3507,13 @@ final class TiebaPureUITests: XCTestCase {
         rootTab("我的", in: app).tap()
         XCTAssertTrue(waitForElement(named: "关于 TiebaPure", in: app, maxSwipes: 4))
         app.buttons["关于 TiebaPure"].tap()
+        XCTAssertTrue(waitForLabelContaining("woyaoxingfua", in: app, maxSwipes: 2))
         XCTAssertTrue(waitForLabelContaining("infinityf4p", in: app, maxSwipes: 2))
-        XCTAssertTrue(waitForLabelContaining("开源与许可", in: app, maxSwipes: 4))
-        XCTAssertTrue(waitForLabelContaining("GPL-3.0-only", in: app, maxSwipes: 5))
-        XCTAssertTrue(waitForLabelContaining("SwiftProtobuf", in: app, maxSwipes: 5))
-        XCTAssertTrue(waitForLabelContaining("Apache-2.0", in: app, maxSwipes: 5))
+        XCTAssertTrue(waitForLabelContaining("楼中楼图片回复", in: app, maxSwipes: 3))
+        XCTAssertTrue(waitForLabelContaining("开源与许可", in: app, maxSwipes: 5))
+        XCTAssertTrue(waitForLabelContaining("GPL-3.0-only", in: app, maxSwipes: 6))
+        XCTAssertTrue(waitForLabelContaining("SwiftProtobuf", in: app, maxSwipes: 6))
+        XCTAssertTrue(waitForLabelContaining("Apache-2.0", in: app, maxSwipes: 6))
 
         let gplRow = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "GPL-3.0-only")
