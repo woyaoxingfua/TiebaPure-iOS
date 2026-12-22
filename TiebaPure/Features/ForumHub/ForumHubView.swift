@@ -1,5 +1,14 @@
 import SwiftUI
 
+enum ForumHubSignAlertPresentationPolicy {
+    static func shouldPresentImmediately(
+        isHubVisible: Bool,
+        navigationPathIsEmpty: Bool
+    ) -> Bool {
+        isHubVisible && navigationPathIsEmpty
+    }
+}
+
 struct ForumHubView: View {
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -21,6 +30,8 @@ struct ForumHubView: View {
     @State private var showsClearRecentConfirmation = false
     @State private var showsRecentStorageError = false
     @State private var signSummaryMessage: String?
+    @State private var pendingSignSummaryMessage: String?
+    @State private var isHubVisible = false
 
     var body: some View {
         ReaderSplitLayout(
@@ -220,6 +231,17 @@ struct ForumHubView: View {
             guard let account, didLoadFollowed == false else { return }
             await loadFollowed(account: account)
         }
+        .onAppear {
+            isHubVisible = true
+            flushPendingSignSummaryIfVisible()
+        }
+        .onChange(of: navigationPath.isEmpty) { isEmpty in
+            if isEmpty {
+                flushPendingSignSummaryIfVisible()
+            } else {
+                signSummaryMessage = nil
+            }
+        }
         .onChange(of: account?.sessionIdentity) { _ in
             requestGeneration += 1
             loadTask?.cancel()
@@ -227,6 +249,8 @@ struct ForumHubView: View {
             followedError = nil
             didLoadFollowed = false
             isLoadingFollowed = false
+            signSummaryMessage = nil
+            pendingSignSummaryMessage = nil
             navigationPath = []
             splitDetailPath = []
             if let account {
@@ -237,6 +261,8 @@ struct ForumHubView: View {
             applyForumFollowChange(change)
         }
         .onDisappear {
+            isHubVisible = false
+            signSummaryMessage = nil
             loadTask?.cancel()
             requestGeneration += 1
             isLoadingFollowed = false
@@ -315,13 +341,41 @@ struct ForumHubView: View {
 
     private func startSignAllFollowedForums() {
         guard let account, signCoordinator.isRunning == false else { return }
+        let requestedSession = account.sessionIdentity
         Task {
             let summary = await signCoordinator.signAllFollowedForums(account: account)
-            signSummaryMessage = signCoordinator.lastError
+            guard self.account?.sessionIdentity == requestedSession else { return }
+            let message = signCoordinator.lastError
                 ?? ForumSignSummaryText.message(for: summary)
+            if ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+                isHubVisible: isHubVisible,
+                navigationPathIsEmpty: navigationPath.isEmpty
+            ) {
+                signSummaryMessage = message
+            } else {
+                // Defer the summary alert until the user returns to the hub root
+                // so a background check-in completion never presents a UIAlertController
+                // over a pushed thread or another tab.
+                pendingSignSummaryMessage = message
+            }
             // A check-in changes the level and rank shown next to each forum.
-            await loadFollowed(account: account)
+            if isHubVisible, self.account?.sessionIdentity == requestedSession {
+                await loadFollowed(account: account)
+            }
         }
+    }
+
+    private func flushPendingSignSummaryIfVisible() {
+        guard ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+            isHubVisible: isHubVisible,
+            navigationPathIsEmpty: navigationPath.isEmpty
+        ),
+              signSummaryMessage == nil,
+              let pending = pendingSignSummaryMessage else {
+            return
+        }
+        pendingSignSummaryMessage = nil
+        signSummaryMessage = pending
     }
 
     private var visibleRecentForums: [RecentForum] {

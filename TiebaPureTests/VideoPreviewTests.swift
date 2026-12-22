@@ -477,3 +477,63 @@ final class VideoPreviewTests: XCTestCase {
         MediaPreviewPresentationRequest(id: UUID(), kind: kind)
     }
 }
+
+
+@MainActor
+final class ImagePreviewPresenterResolutionTests: XCTestCase {
+    func testResolvePresenterSkipsZeroSizedAuxiliaryObserverAndReturnsDetailVC() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        let tabBar = UITabBarController()
+        let detail = UIViewController()
+        let nav = UINavigationController(rootViewController: detail)
+        tabBar.viewControllers = [nav]
+
+        let coordinator = TabSelectionObserver.Coordinator(onReselectHome: {})
+        let observer = TabSelectionObserver.Controller(coordinator: coordinator)
+
+        root.addChild(tabBar)
+        root.view.addSubview(tabBar.view)
+        tabBar.view.frame = window.bounds
+        tabBar.didMove(toParent: root)
+
+        root.addChild(observer)
+        root.view.addSubview(observer.view)
+        observer.view.frame = .zero
+        observer.didMove(toParent: root)
+
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.view.layoutIfNeeded()
+        nav.view.layoutIfNeeded()
+        detail.view.layoutIfNeeded()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let resolved = ImagePreviewCoordinator.resolvePresenter(from: root)
+        XCTAssertTrue(resolved === detail)
+        XCTAssertFalse(resolved === observer)
+    }
+
+    func testResolvePresenterReturnsNilForActiveAlertAndReturnsNormalModal() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let detail = UIViewController()
+        let nav = UINavigationController(rootViewController: detail)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.view.layoutIfNeeded()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let alert = UIAlertController(title: "签到", message: "成功", preferredStyle: .alert)
+        nav.present(alert, animated: false)
+        XCTAssertNil(ImagePreviewCoordinator.resolvePresenter(from: nav))
+        alert.dismiss(animated: false)
+
+        let cleanNav = UINavigationController(rootViewController: UIViewController())
+        window.rootViewController = cleanNav
+        cleanNav.view.layoutIfNeeded()
+        let sheet = UIViewController()
+        cleanNav.present(sheet, animated: false)
+        XCTAssertTrue(ImagePreviewCoordinator.resolvePresenter(from: cleanNav) === sheet)
+        sheet.dismiss(animated: false)
+    }
+}

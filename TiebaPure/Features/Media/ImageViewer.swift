@@ -2241,7 +2241,10 @@ final class ImagePreviewCoordinator {
         request: MediaPreviewPresentationRequest,
         saveAction: @escaping (URL) async throws -> Void
     ) -> Bool {
-        guard let presenter = Self.topPresenter() else { return false }
+        guard let presenter = Self.topPresenter(),
+              presenter.presentedViewController == nil else {
+            return false
+        }
 #if DEBUG
         ImageDismissScrollRaceProbe.shared.prepare(session: session)
 #endif
@@ -2372,31 +2375,87 @@ final class ImagePreviewCoordinator {
             .compactMap { $0 as? UIWindowScene }
         let scene = scenes.first(where: { $0.activationState == .foregroundActive })
             ?? scenes.first(where: { $0.windows.contains(where: \.isKeyWindow) })
-        let window = scene?.windows.first(where: \.isKeyWindow)
-            ?? scene?.windows.first(where: { $0.isHidden == false && $0.alpha > 0 })
+        let windows = scene?.windows ?? []
+        let window = windows.first(where: {
+            $0.isKeyWindow && $0.windowLevel == .normal && $0.isHidden == false && $0.alpha > 0 && $0.rootViewController != nil
+        }) ?? windows.first(where: {
+            $0.windowLevel == .normal && $0.isHidden == false && $0.alpha > 0 && $0.rootViewController != nil
+        }) ?? windows.first(where: {
+            $0.isHidden == false && $0.alpha > 0 && $0.rootViewController != nil
+        })
         guard let root = window?.rootViewController else { return nil }
-        return topViewController(from: root)
+        return resolvePresenter(from: root)
     }
 
     static func topViewController(from controller: UIViewController) -> UIViewController {
-        if let presented = controller.presentedViewController,
-           presented.isBeingDismissed == false {
-            return topViewController(from: presented)
+        resolvePresenter(from: controller) ?? controller
+    }
+
+    static func resolvePresenter(from controller: UIViewController) -> UIViewController? {
+        if controller is UIAlertController {
+            return nil
+        }
+        if let presented = controller.presentedViewController {
+            if presented.isBeingDismissed {
+                return nil
+            }
+            if presented is UIAlertController {
+                return nil
+            }
+            return resolvePresenter(from: presented)
         }
         if let navigationController = controller as? UINavigationController,
-           let visible = navigationController.visibleViewController {
-            return topViewController(from: visible)
+           let top = navigationController.topViewController {
+            // Avoid visibleViewController because UIKit returns a dismissing
+            // presentedViewController (such as a check-in alert) during teardown.
+            return resolvePresenter(from: top)
         }
         if let tabBarController = controller as? UITabBarController,
            let selected = tabBarController.selectedViewController {
-            return topViewController(from: selected)
+            return resolvePresenter(from: selected)
         }
-        if let visibleChild = controller.children.reversed().first(where: {
-            $0.viewIfLoaded?.window != nil
-        }) {
-            return topViewController(from: visibleChild)
+        if let splitViewController = controller as? UISplitViewController {
+            let candidates = splitViewController.viewControllers.reversed()
+            if let visibleColumn = candidates.first(where: isContentCandidateChild) {
+                return resolvePresenter(from: visibleColumn)
+            }
+            if let last = splitViewController.viewControllers.last {
+                return resolvePresenter(from: last)
+            }
+        }
+        let contentChildren = controller.children.filter(isContentCandidateChild)
+        if let containerChild = contentChildren.reversed().first(where: isContainerController) {
+            return resolvePresenter(from: containerChild)
+        }
+        if let visibleChild = contentChildren.last {
+            return resolvePresenter(from: visibleChild)
+        }
+        guard controller.presentedViewController == nil,
+              (controller is UIAlertController) == false else {
+            return nil
         }
         return controller
+    }
+
+    private static func isContentCandidateChild(_ child: UIViewController) -> Bool {
+        guard (child is UIAlertController) == false,
+              (child is TabSelectionObserver.Controller) == false,
+              child.isBeingDismissed == false,
+              let view = child.viewIfLoaded,
+              view.window != nil,
+              view.isHidden == false,
+              view.alpha > 0.01,
+              view.bounds.width >= 1,
+              view.bounds.height >= 1 else {
+            return false
+        }
+        return true
+    }
+
+    private static func isContainerController(_ controller: UIViewController) -> Bool {
+        controller is UITabBarController
+            || controller is UISplitViewController
+            || controller is UINavigationController
     }
 }
 

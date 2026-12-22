@@ -422,3 +422,25 @@ private final class ForumSignAwareArtifactCleaner: SessionArtifactCleaning {
         observedNoActiveSignRun = hasNoActiveSignRun()
     }
 }
+
+
+final class ForumHubSignAlertPresentationPolicyTests: XCTestCase {
+    func testSignSummaryAlertPresentsOnlyOnVisibleHubRoot() {
+        XCTAssertTrue(ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+            isHubVisible: true,
+            navigationPathIsEmpty: true
+        ))
+        XCTAssertFalse(ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+            isHubVisible: true,
+            navigationPathIsEmpty: false
+        ))
+        XCTAssertFalse(ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+            isHubVisible: false,
+            navigationPathIsEmpty: true
+        ))
+        XCTAssertFalse(ForumHubSignAlertPresentationPolicy.shouldPresentImmediately(
+            isHubVisible: false,
+            navigationPathIsEmpty: false
+        ))
+    }
+}
