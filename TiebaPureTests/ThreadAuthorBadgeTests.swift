@@ -119,6 +119,47 @@ final class SubpostPreviewImageTests: XCTestCase {
         )
         XCTAssertEqual(mixed.attributedString().string, "发图用户: 看这张 [图片]")
         XCTAssertEqual(mixed.accessibilityText(), "发图用户: 看这张 [图片]")
+
+        let noTrailingSpace = InlineContentText(
+            blocks: [.text("看这张"), .image(image)],
+            style: .subpost,
+            prefixParts: [.user(author), .text(": ")],
+            showsInlineImagePlaceholder: true
+        )
+        XCTAssertEqual(noTrailingSpace.attributedString().string, "发图用户: 看这张 [图片]")
+        XCTAssertEqual(noTrailingSpace.accessibilityText(), "发图用户: 看这张 [图片]")
+
+        let multipleImages = InlineContentText(
+            blocks: [.text("看这些"), .image(image), .image(image)],
+            style: .subpost,
+            prefixParts: [.user(author), .text(": ")],
+            showsInlineImagePlaceholder: true
+        )
+        XCTAssertEqual(multipleImages.attributedString().string, "发图用户: 看这些 [图片×2]")
+        XCTAssertEqual(multipleImages.accessibilityText(), "发图用户: 看这些 [图片×2]")
+    }
+
+    func testSubpostImageLayoutPolicyFitsWithinBounds() {
+        let cases: [CGFloat] = [16.0 / 9.0, 9.0 / 16.0, 100.0 / 1000.0, 1.0, 0.0, .nan]
+        for ratio in cases {
+            let size = SubpostImageLayoutPolicy.fittedSize(
+                aspectRatio: ratio,
+                maxWidth: 200,
+                maxHeight: 220
+            )
+            XCTAssertGreaterThanOrEqual(size.width, SubpostImageLayoutPolicy.minimumSideLength)
+            XCTAssertLessThanOrEqual(size.width, 200)
+            XCTAssertGreaterThanOrEqual(size.height, SubpostImageLayoutPolicy.minimumSideLength)
+            XCTAssertLessThanOrEqual(size.height, 220)
+        }
+
+        let wide = SubpostImageLayoutPolicy.fittedSize(aspectRatio: 2.0, maxWidth: 200, maxHeight: 220)
+        XCTAssertEqual(wide.width, 200, accuracy: 0.01)
+        XCTAssertEqual(wide.height, 100, accuracy: 0.01)
+
+        let tall = SubpostImageLayoutPolicy.fittedSize(aspectRatio: 0.5, maxWidth: 200, maxHeight: 220)
+        XCTAssertEqual(tall.width, 110, accuracy: 0.01)
+        XCTAssertEqual(tall.height, 220, accuracy: 0.01)
     }
 
     func testSubpostPreviewImagePolicyExtractsAndCapsThumbnails() {

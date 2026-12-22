@@ -607,6 +607,13 @@ final class SavedThreadMediaStore: @unchecked Sendable {
         }
     }
 
+    func plannedMediaSourceIdentities(
+        snapshot: SavedThreadSnapshot,
+        mode: SavedThreadMediaMode
+    ) throws -> [[String]] {
+        try captureRequests(snapshot: snapshot, mode: mode).map(\.sourceIdentities)
+    }
+
     private func captureRequests(
         snapshot: SavedThreadSnapshot,
         mode: SavedThreadMediaMode
@@ -718,6 +725,10 @@ final class SavedThreadMediaStore: @unchecked Sendable {
             try appendUser(savedPost.post.author)
             try appendBlocks(savedPost.post.blocks)
             for subpost in savedPost.subposts {
+                try appendUser(subpost.author)
+                try appendBlocks(subpost.blocks)
+            }
+            for subpost in savedPost.post.previewSubposts {
                 try appendUser(subpost.author)
                 try appendBlocks(subpost.blocks)
             }

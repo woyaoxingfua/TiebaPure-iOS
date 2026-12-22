@@ -3405,6 +3405,7 @@ private struct SubpostRowView: View {
                         readerFontSize: readingPreferences.fontSize,
                         readerFontFamily: readingPreferences.fontFamily,
                         readerLineSpacing: readingPreferences.lineSpacing,
+                        imagePresentationStyle: .subpostDetail(),
                         inlineAccessibilityIdentifier: "thread-subpost-text",
                         onOpenUser: onOpenUser,
                         onPlainTextTap: onReply

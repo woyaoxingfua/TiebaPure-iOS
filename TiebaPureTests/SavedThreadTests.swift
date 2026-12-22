@@ -467,6 +467,70 @@ final class SavedThreadTests: XCTestCase {
         )))
     }
 
+    func testPlannedMediaRequestsIncludePreviewSubpostsAndDeduplicate() async throws {
+        let directory = try makeTemporaryDirectory()
+        let store = SavedThreadStore(baseDirectoryURL: directory)
+        var snapshot = try await capturedSnapshot()
+        let sharedURL = try XCTUnwrap(URL(string: "https://imgsa.baidu.com/forum/pic/item/shared_preview.jpg"))
+        let previewOnlyURL = try XCTUnwrap(URL(string: "https://imgsa.baidu.com/forum/pic/item/preview_only.jpg"))
+        let previewAvatarPortrait = "tb.1.preview_avatar"
+
+        let previewAuthor = UserSummary(
+            id: 901,
+            name: "preview_user",
+            displayName: "预览楼中楼",
+            portrait: previewAvatarPortrait
+        )
+        let sharedSubpost = Subpost(
+            id: 8001,
+            floor: 1,
+            author: previewAuthor,
+            ipAddress: "上海",
+            blocks: [.image(ImageContent(
+                thumbnailURL: sharedURL,
+                originalURL: sharedURL,
+                width: 400,
+                height: 300,
+                showOriginalButton: false
+            ))],
+            createdAt: nil,
+            likeCount: 0
+        )
+        let previewOnlySubpost = Subpost(
+            id: 8002,
+            floor: 2,
+            author: previewAuthor,
+            ipAddress: "北京",
+            blocks: [.image(ImageContent(
+                thumbnailURL: previewOnlyURL,
+                originalURL: previewOnlyURL,
+                width: 400,
+                height: 300,
+                showOriginalButton: false
+            ))],
+            createdAt: nil,
+            likeCount: 0
+        )
+
+        snapshot.thread.blocks = [.text("测试主贴")]
+        snapshot.posts = [snapshot.posts[0]]
+        snapshot.posts[0].post.blocks = [.text("测试楼层")]
+        snapshot.posts[0].subposts = [sharedSubpost]
+        snapshot.posts[0].post.previewSubposts = [sharedSubpost, previewOnlySubpost]
+
+        let identities = try store.mediaStore.plannedMediaSourceIdentities(
+            snapshot: snapshot,
+            mode: .images
+        )
+        let flattened = identities.flatMap { $0 }
+
+        XCTAssertTrue(flattened.contains(previewOnlyURL.absoluteString))
+        XCTAssertEqual(flattened.filter { $0 == sharedURL.absoluteString }.count, 1)
+        if let avatarURL = TiebaURL.avatar(previewAvatarPortrait)?.absoluteString {
+            XCTAssertEqual(flattened.filter { $0 == avatarURL }.count, 1)
+        }
+    }
+
     private func capturedSnapshot() async throws -> SavedThreadSnapshot {
         try await SavedThreadCaptureService(api: FixtureTiebaAPI()).capture(
             account: nil,

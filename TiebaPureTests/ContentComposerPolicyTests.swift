@@ -1,4 +1,5 @@
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import TiebaPure
@@ -344,6 +345,38 @@ final class ContentComposerPolicyTests: XCTestCase {
         @unknown default:
             XCTFail("Unexpected alpha representation")
         }
+    }
+
+    func testPasteboardImageExtractorPrefersRawDataAndFallsBackToUIImage() throws {
+        let rawGIF = Data([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+        let rawPNG = Data([0x89, 0x50, 0x4E, 0x47])
+        let preferred = ContentComposerPasteboardImageExtractor.extractImageData(
+            dataForType: { identifier in
+                if identifier == UTType.gif.identifier { return rawGIF }
+                if identifier == UTType.png.identifier { return rawPNG }
+                return nil
+            },
+            fallbackImage: {
+                XCTFail("Should not invoke fallback UIImage when raw data exists")
+                return nil
+            }
+        )
+        XCTAssertEqual(preferred, rawGIF)
+
+        let cgImage = try Self.makeCGImage(width: 2, height: 2, includesAlpha: false)
+        let uiImage = UIImage(cgImage: cgImage)
+        let fallbackData = ContentComposerPasteboardImageExtractor.extractImageData(
+            dataForType: { _ in nil },
+            fallbackImage: { uiImage }
+        )
+        XCTAssertNotNil(fallbackData)
+        XCTAssertFalse(fallbackData?.isEmpty ?? true)
+
+        let empty = ContentComposerPasteboardImageExtractor.extractImageData(
+            dataForType: { _ in Data() },
+            fallbackImage: { nil }
+        )
+        XCTAssertNil(empty)
     }
 
     private func makeTarget(kind: ContentSubmissionKind) -> ContentSubmissionTarget {

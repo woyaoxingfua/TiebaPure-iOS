@@ -6,6 +6,7 @@ struct ImageViewer: View {
     enum PresentationStyle: Equatable {
         case standard
         case compactThumbnail(sideLength: CGFloat = 72)
+        case subpostDetail(maxWidth: CGFloat = 200, maxHeight: CGFloat = 220)
     }
 
     @Environment(\.readingPreferences) private var readingPreferences
@@ -64,15 +65,24 @@ struct ImageViewer: View {
         .modifier(ImageViewerOuterFrameModifier(presentationStyle: presentationStyle))
     }
 
-    private var compactSideLength: CGFloat? {
-        if case let .compactThumbnail(sideLength) = presentationStyle {
-            return sideLength
-        }
-        return nil
+    private var isStandardStyle: Bool {
+        presentationStyle == .standard
+    }
+
+    private var isCompactThumbnail: Bool {
+        if case .compactThumbnail = presentationStyle { return true }
+        return false
     }
 
     private var inlineAccessibilityIdentifier: String {
-        compactSideLength == nil ? "thread-inline-image" : "thread-subpost-preview-image"
+        switch presentationStyle {
+        case .standard:
+            return "thread-inline-image"
+        case .compactThumbnail:
+            return "thread-subpost-preview-image"
+        case .subpostDetail:
+            return "thread-subpost-image"
+        }
     }
 
     private var previewURL: URL? {
@@ -166,7 +176,7 @@ struct ImageViewer: View {
 
                 if mediaRequestPolicy.loadsAutomatically == false,
                    inlineLoadState == .empty {
-                    let isCompact = compactSideLength != nil
+                    let isCompact = isCompactThumbnail
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: isCompact ? 22 : 30, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -188,7 +198,7 @@ struct ImageViewer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
 
-                if compactSideLength == nil, isTallImage {
+                if isStandardStyle, isTallImage {
                     Text("查看原图")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
@@ -220,7 +230,7 @@ struct ImageViewer: View {
                     .fill(TiebaPureTheme.ColorToken.readerTertiarySurface)
 
                 Image(systemName: "photo")
-                    .font(.system(size: compactSideLength == nil ? 28 : 22))
+                    .font(.system(size: isCompactThumbnail ? 22 : 28))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
@@ -4670,6 +4680,29 @@ enum FullScreenImageSwipePolicy {
 }
 
 
+enum SubpostImageLayoutPolicy {
+    static let minimumSideLength: CGFloat = 44
+
+    static func fittedSize(
+        aspectRatio: CGFloat,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> CGSize {
+        let safeRatio = aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : 1
+        let widthFittedHeight = maxWidth / safeRatio
+        let rawSize: CGSize
+        if widthFittedHeight <= maxHeight {
+            rawSize = CGSize(width: maxWidth, height: widthFittedHeight)
+        } else {
+            rawSize = CGSize(width: maxHeight * safeRatio, height: maxHeight)
+        }
+        return CGSize(
+            width: min(maxWidth, max(minimumSideLength, rawSize.width)),
+            height: min(maxHeight, max(minimumSideLength, rawSize.height))
+        )
+    }
+}
+
 private struct ImageViewerOuterFrameModifier: ViewModifier {
     let presentationStyle: ImageViewer.PresentationStyle
 
@@ -4678,7 +4711,7 @@ private struct ImageViewerOuterFrameModifier: ViewModifier {
         switch presentationStyle {
         case .standard:
             content.frame(maxWidth: .infinity, alignment: .leading)
-        case .compactThumbnail:
+        case .compactThumbnail, .subpostDetail:
             content
         }
     }
@@ -4699,6 +4732,14 @@ private struct ImageViewerSizingModifier: ViewModifier {
         case let .compactThumbnail(sideLength):
             content
                 .frame(width: sideLength, height: sideLength)
+        case let .subpostDetail(maxWidth, maxHeight):
+            let size = SubpostImageLayoutPolicy.fittedSize(
+                aspectRatio: aspectRatio,
+                maxWidth: maxWidth,
+                maxHeight: maxHeight
+            )
+            content
+                .frame(width: size.width, height: size.height)
         }
     }
 }

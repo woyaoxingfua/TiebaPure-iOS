@@ -359,6 +359,7 @@ struct ContentComposerView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 mediaButton
+                pasteImageButton
                 emoticonButton
                 Spacer(minLength: 8)
                 draftButton
@@ -367,6 +368,7 @@ struct ContentComposerView: View {
             VStack(spacing: 4) {
                 HStack(spacing: 4) {
                     mediaButton
+                    pasteImageButton
                     emoticonButton
                     Spacer(minLength: 8)
                 }
@@ -412,6 +414,28 @@ struct ContentComposerView: View {
                 .frame(minHeight: 44)
                 .padding(.horizontal, 8)
                 .accessibilityLabel("图片数量已达上限")
+        }
+    }
+
+    @ViewBuilder
+    private var pasteImageButton: some View {
+        let remaining = ContentComposerPolicy.remainingImageSlots(
+            currentCount: attachments.count,
+            kind: target.kind
+        )
+        if target.kind == .newThread {
+            EmptyView()
+        } else {
+            Button(action: pasteImageFromPasteboard) {
+                Label("粘贴", systemImage: "doc.on.clipboard")
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(remaining == 0 || isBusy || photoLoadProgress != nil)
+            .accessibilityLabel("粘贴图片")
+            .accessibilityHint(remaining == 0 ? "图片数量已达上限" : "从剪贴板添加图片")
         }
     }
 
@@ -633,6 +657,47 @@ struct ContentComposerView: View {
         }
     }
 
+    private func pasteImageFromPasteboard() {
+        let remaining = ContentComposerPolicy.remainingImageSlots(
+            currentCount: attachments.count,
+            kind: target.kind
+        )
+        guard remaining > 0 else { return }
+        guard let data = ContentComposerPasteboardImageExtractor.extractFromGeneralPasteboard() else {
+            attachmentErrorMessage = "剪贴板中没有可用图片。"
+            return
+        }
+
+        photoLoadingTask?.cancel()
+        attachmentErrorMessage = nil
+        photoLoadProgress = (0, 1)
+        photoLoadingTask = Task {
+            do {
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try ContentComposerImageDecoder.decode(data)
+                }.value
+                guard Task.isCancelled == false else { return }
+                let available = ContentComposerPolicy.remainingImageSlots(
+                    currentCount: attachments.count,
+                    kind: target.kind
+                )
+                if available > 0 {
+                    attachments.append(image)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard Task.isCancelled == false else { return }
+                attachmentErrorMessage = error.localizedDescription
+            }
+            photoLoadProgress = nil
+            photoLoadingTask = nil
+            if submissionState.didSucceed == false {
+                submissionState = .idle
+            }
+        }
+    }
+
     private func removeAttachment(id: UUID) {
         attachments.removeAll { $0.id == id }
         attachmentErrorMessage = nil
@@ -799,6 +864,38 @@ enum ContentComposerPolicy {
         guard text.isEmpty == false else { return token }
         guard let last = text.last, last.isWhitespace == false else { return text + token }
         return text + " " + token
+    }
+}
+
+enum ContentComposerPasteboardImageExtractor {
+    static let preferredTypeIdentifiers: [String] = [
+        UTType.gif.identifier,
+        UTType.png.identifier,
+        UTType.jpeg.identifier,
+        UTType.heic.identifier,
+        UTType.webP.identifier,
+        UTType.tiff.identifier
+    ]
+
+    static func extractImageData(
+        dataForType: (String) -> Data?,
+        fallbackImage: () -> UIImage?
+    ) -> Data? {
+        for identifier in preferredTypeIdentifiers {
+            if let data = dataForType(identifier), data.isEmpty == false {
+                return data
+            }
+        }
+        guard let image = fallbackImage() else { return nil }
+        return image.pngData() ?? image.jpegData(compressionQuality: 0.9)
+    }
+
+    static func extractFromGeneralPasteboard() -> Data? {
+        let pasteboard = UIPasteboard.general
+        return extractImageData(
+            dataForType: { pasteboard.data(forPasteboardType: $0) },
+            fallbackImage: { pasteboard.image }
+        )
     }
 }
 

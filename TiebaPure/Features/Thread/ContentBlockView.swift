@@ -33,6 +33,7 @@ struct ContentBlocksView: View {
     var readerFontSize: ReaderFontSize = .standard
     var readerFontFamily: ReaderFontFamily = .system
     var readerLineSpacing: ReaderLineSpacing = .standard
+    var imagePresentationStyle: ImageViewer.PresentationStyle = .standard
     var inlineAccessibilityIdentifier: String?
     var onOpenUser: ((UserSummary) -> Void)?
     var onPlainTextTap: (() -> Void)?
@@ -101,7 +102,10 @@ struct ContentBlocksView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 case let .media(mediaBlocks):
-                    MediaBlocksView(blocks: mediaBlocks)
+                    MediaBlocksView(
+                        blocks: mediaBlocks,
+                        imagePresentationStyle: imagePresentationStyle
+                    )
                 case let .voice(voice):
                     if ThreadContentDisplayPolicy.maximumNumberOfLines(for: lineLimit) == 0 {
                         VoicePlaybackControl(voice: voice)
@@ -1403,6 +1407,14 @@ struct InlineContentText: UIViewRepresentable {
             }
         }
 
+        let imageCount = showsInlineImagePlaceholder
+            ? blocks.reduce(0) { count, block in
+                if case .image = block { return count + 1 }
+                return count
+            }
+            : 0
+        var didAppendImagePlaceholder = false
+
         for block in blocks {
             switch block {
             case let .text(text):
@@ -1442,8 +1454,14 @@ struct InlineContentText: UIViewRepresentable {
             case .voice:
                 result.append(NSAttributedString(string: "[语音]", attributes: baseAttributes))
             case .image:
-                if showsInlineImagePlaceholder {
-                    result.append(NSAttributedString(string: "[图片]", attributes: baseAttributes))
+                if showsInlineImagePlaceholder,
+                   didAppendImagePlaceholder == false,
+                   let placeholder = InlineImagePlaceholderPolicy.prefixedPlaceholder(
+                       after: result.string,
+                       imageCount: imageCount
+                   ) {
+                    result.append(NSAttributedString(string: placeholder, attributes: baseAttributes))
+                    didAppendImagePlaceholder = true
                 }
             case .video:
                 break
@@ -1469,6 +1487,14 @@ struct InlineContentText: UIViewRepresentable {
                 result.append(Self.threadAuthorBadgeTitle)
             }
         }
+        let imageCount = showsInlineImagePlaceholder
+            ? blocks.reduce(0) { count, block in
+                if case .image = block { return count + 1 }
+                return count
+            }
+            : 0
+        var didAppendImagePlaceholder = false
+
         for block in blocks {
             switch block {
             case let .text(text):
@@ -1482,8 +1508,14 @@ struct InlineContentText: UIViewRepresentable {
             case .voice:
                 result.append("[语音]")
             case .image:
-                if showsInlineImagePlaceholder {
-                    result.append("[图片]")
+                if showsInlineImagePlaceholder,
+                   didAppendImagePlaceholder == false,
+                   let placeholder = InlineImagePlaceholderPolicy.prefixedPlaceholder(
+                       after: result,
+                       imageCount: imageCount
+                   ) {
+                    result.append(placeholder)
+                    didAppendImagePlaceholder = true
                 }
             case .video:
                 break
@@ -1757,6 +1789,7 @@ private struct InlineContentGroup: Identifiable {
 
 private struct MediaBlocksView: View {
     let blocks: [ContentBlock]
+    var imagePresentationStyle: ImageViewer.PresentationStyle = .standard
 
     var body: some View {
         VStack(alignment: .leading, spacing: TiebaPureTheme.Spacing.sm) {
@@ -1766,7 +1799,8 @@ private struct MediaBlocksView: View {
                     ImageViewer(
                         image: image,
                         galleryImages: imageContents,
-                        galleryIndex: imageIndex(for: offset)
+                        galleryIndex: imageIndex(for: offset),
+                        presentationStyle: imagePresentationStyle
                     )
                 case let .video(video):
                     VideoPlayerView(video: video)
@@ -1799,5 +1833,24 @@ private struct MediaBlocksView: View {
 enum ContentMediaPresentationPolicy {
     static func usesGrid(for blocks: [ContentBlock]) -> Bool {
         false
+    }
+}
+
+
+enum InlineImagePlaceholderPolicy {
+    static func placeholderText(imageCount: Int) -> String? {
+        guard imageCount > 0 else { return nil }
+        return imageCount == 1 ? "[图片]" : "[图片×\(imageCount)]"
+    }
+
+    static func prefixedPlaceholder(
+        after existingText: String,
+        imageCount: Int
+    ) -> String? {
+        guard let token = placeholderText(imageCount: imageCount) else { return nil }
+        guard let last = existingText.last, last.isWhitespace == false else {
+            return token
+        }
+        return " " + token
     }
 }
