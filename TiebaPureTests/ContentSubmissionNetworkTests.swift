@@ -1,4 +1,5 @@
 import Foundation
+import SwiftProtobuf
 import XCTest
 @testable import TiebaPure
 
@@ -1422,6 +1423,274 @@ final class ContentSubmissionNetworkIntegrationTests: XCTestCase {
         XCTAssertEqual(SubmissionURLProtocol.count(path: "/c/c/post/add", id: harness.id), 0)
     }
 
+    func testSubpostImageRepliesUseAppProtobufPipelineAndNeverUseWebEndpoints() async throws {
+        let cases: [(ContentSubmissionKind, String, String)] = [
+            (.postReply, "楼层带图回复", "楼层带图回复\n#(pic,fixture_pic_1,1,1)"),
+            (.postReply, "", "#(pic,fixture_pic_1,1,1)"),
+            (.subpostReply, "楼中楼带图", "回复 #(reply, , 被回复用户) :楼中楼带图\n#(pic,fixture_pic_1,1,1)"),
+            (.subpostReply, "", "回复 #(reply, , 被回复用户) :\n#(pic,fixture_pic_1,1,1)")
+        ]
+
+        var responseProto = Tieba_AddPostResponse()
+        responseProto.error.errorCode = 0
+        responseProto.data.tid = "1001"
+        responseProto.data.pid = "9002"
+        let responseData = try responseProto.serializedData()
+        let imageData = try XCTUnwrap(Data(base64Encoded: Self.onePixelPNGBase64))
+
+        for (kind, body, expectedContent) in cases {
+            let bootstrap = CountingSubmissionPostingBootstrap(result: Self.bootstrap)
+            let harness = makeAPI(mode: .finalResponse(responseData), postingBootstrap: bootstrap)
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+
+            var request = Self.replyRequest(kind: kind)
+            request.body = body
+            request.images = [ContentSubmissionImage(
+                data: imageData,
+                pixelWidth: 1,
+                pixelHeight: 1,
+                mimeType: "image/png"
+            )]
+
+            let receipt = try await harness.api.submitContent(account: Self.account, request: request)
+            XCTAssertEqual(receipt, ContentSubmissionReceipt(threadID: 1001, postID: 9002))
+
+            let bootstrapCalls = await bootstrap.callCount()
+            XCTAssertEqual(bootstrapCalls, 1)
+            XCTAssertEqual(SubmissionURLProtocol.paths(id: harness.id), [
+                "/c/s/uploadPicture",
+                "/c/s/login",
+                "/c/c/post/add"
+            ])
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/mo/q/cooluploadpic", id: harness.id), 0)
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/mo/q/apubpost", id: harness.id), 0)
+
+            let mutation = try XCTUnwrap(SubmissionURLProtocol.records(id: harness.id).last)
+            XCTAssertEqual(mutation.header(named: "x_bd_data_type"), "protobuf")
+            XCTAssertEqual(Self.queryFields(from: mutation)["cmd"], "309731")
+            let protobufData = try Self.multipartDataField(from: mutation)
+            let decoded = try Tieba_AddPostRequest(serializedBytes: protobufData)
+            XCTAssertEqual(decoded.data.tid, "1001")
+            XCTAssertEqual(decoded.data.quoteID, "2002")
+            XCTAssertEqual(decoded.data.repostid, "2002")
+            XCTAssertEqual(decoded.data.takephotoNum, "1")
+            XCTAssertEqual(decoded.data.isPictxt, "1")
+            XCTAssertEqual(decoded.data.content, expectedContent)
+            XCTAssertEqual(decoded.data.common.tbs, "fresh-tbs")
+
+            switch kind {
+            case .postReply:
+                XCTAssertEqual(decoded.data.replyUid, "42")
+                XCTAssertEqual(decoded.data.postFrom, "0")
+                XCTAssertFalse(decoded.data.hasSubPostID)
+            case .subpostReply:
+                XCTAssertEqual(decoded.data.replyUid, "43")
+                XCTAssertEqual(decoded.data.subPostID, "3002")
+                XCTAssertFalse(decoded.data.hasPostFrom)
+            case .newThread, .threadReply:
+                XCTFail("Unexpected kind")
+            }
+        }
+    }
+
+    func testSubpostImageReplyRejectsTwoImagesBeforeBootstrapOrNetwork() async throws {
+        let imageData = try XCTUnwrap(Data(base64Encoded: Self.onePixelPNGBase64))
+        let image = ContentSubmissionImage(
+            data: imageData,
+            pixelWidth: 1,
+            pixelHeight: 1,
+            mimeType: "image/png"
+        )
+        let bootstrap = CountingSubmissionPostingBootstrap(result: Self.bootstrap)
+        let harness = makeAPI(mode: .finalResponse(Data()), postingBootstrap: bootstrap)
+        defer { SubmissionURLProtocol.remove(id: harness.id) }
+
+        for kind in [ContentSubmissionKind.postReply, .subpostReply] {
+            var request = Self.replyRequest(kind: kind)
+            request.images = [image, ContentSubmissionImage(
+                data: imageData,
+                pixelWidth: 1,
+                pixelHeight: 1,
+                mimeType: "image/png"
+            )]
+            do {
+                _ = try await harness.api.submitContent(account: Self.account, request: request)
+                XCTFail("Expected tooManyImages error for \(kind)")
+            } catch let error as ContentSubmissionValidationError {
+                XCTAssertEqual(error, .tooManyImages(limit: 1))
+            } catch {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+
+        let bootstrapCalls = await bootstrap.callCount()
+        XCTAssertEqual(bootstrapCalls, 0)
+        XCTAssertTrue(SubmissionURLProtocol.records(id: harness.id).isEmpty)
+    }
+
+    func testSubpostImageReplyBootstrapUploadAndFinalErrorHandling() async throws {
+        let imageData = try XCTUnwrap(Data(base64Encoded: Self.onePixelPNGBase64))
+        func makeSubpostImageRequest() -> ContentSubmissionRequest {
+            var request = Self.replyRequest(kind: .subpostReply)
+            request.images = [ContentSubmissionImage(
+                data: imageData,
+                pixelWidth: 1,
+                pixelHeight: 1,
+                mimeType: "image/png"
+            )]
+            return request
+        }
+
+        // 1. Bootstrap session expired
+        do {
+            let harness = makeAPI(
+                mode: .finalResponse(Data()),
+                postingBootstrap: FailingSubmissionPostingBootstrap(
+                    error: .invalidCredential
+                )
+            )
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            await assertSubmissionError(
+                from: harness.api,
+                request: makeSubpostImageRequest(),
+                equals: .sessionExpired
+            )
+            XCTAssertTrue(SubmissionURLProtocol.records(id: harness.id).isEmpty)
+        }
+
+        // 2. Upload failures stop before TBS or addPost
+        let uploadCases: [(SubmissionStubMode, ContentSubmissionError)] = [
+            (
+                .uploadResponse(Data(#"{"error_code":7,"error_msg":"图片上传被拒"}"#.utf8)),
+                .business(code: 7, message: "图片上传被拒")
+            ),
+            (
+                .uploadResponse(Data(#"{"error_code":110001,"error_msg":"用户未登录"}"#.utf8)),
+                .sessionExpired
+            ),
+            (
+                .uploadTransportFailure,
+                .business(code: -1, message: "图片上传失败，请检查网络后重试。")
+            )
+        ]
+        for (mode, expected) in uploadCases {
+            let harness = makeAPI(mode: mode)
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            await assertSubmissionError(
+                from: harness.api,
+                request: makeSubpostImageRequest(),
+                equals: expected
+            )
+            XCTAssertEqual(SubmissionURLProtocol.paths(id: harness.id), ["/c/s/uploadPicture"])
+        }
+
+        // 3. TBS failure stops before addPost
+        do {
+            let harness = makeAPI(mode: .tbsRefreshFailure)
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            do {
+                _ = try await harness.api.submitContent(
+                    account: Self.account,
+                    request: makeSubpostImageRequest()
+                )
+                XCTFail("Expected TBS refresh failure")
+            } catch {}
+            XCTAssertEqual(SubmissionURLProtocol.paths(id: harness.id), [
+                "/c/s/uploadPicture",
+                "/c/s/login"
+            ])
+        }
+
+        // 4. addPost business, verification, session expired
+        var bizError = Tieba_AddPostResponse()
+        bizError.error.errorCode = 220034
+        bizError.error.userMsg = "系统繁忙"
+        var challengeResp = Tieba_AddPostResponse()
+        challengeResp.error.errorCode = 0
+        challengeResp.data.msg = "请输入验证码"
+        challengeResp.data.info.needVcode = "1"
+        challengeResp.data.info.vcodeMd5 = "fixture-vcode-md5"
+        var expiredResp = Tieba_AddPostResponse()
+        expiredResp.error.errorCode = 110001
+        expiredResp.error.userMsg = "用户未登录"
+
+        let finalCases: [(SubmissionStubMode, ContentSubmissionError)] = [
+            (.finalResponse(try bizError.serializedData()), .business(code: 220034, message: "系统繁忙")),
+            (.finalResponse(try expiredResp.serializedData()), .sessionExpired),
+            (.finalTransportFailure, .outcomeUnknown),
+            (.finalDecodeFailure, .outcomeUnknown)
+        ]
+        for (mode, expected) in finalCases {
+            let harness = makeAPI(mode: mode)
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            await assertSubmissionError(
+                from: harness.api,
+                request: makeSubpostImageRequest(),
+                equals: expected
+            )
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/c/c/post/add", id: harness.id), 1)
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/mo/q/apubpost", id: harness.id), 0)
+        }
+
+        do {
+            let harness = makeAPI(mode: .finalResponse(try challengeResp.serializedData()))
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            do {
+                _ = try await harness.api.submitContent(
+                    account: Self.account,
+                    request: makeSubpostImageRequest()
+                )
+                XCTFail("Expected verificationRequired")
+            } catch let ContentSubmissionError.verificationRequired(challenge) {
+                XCTAssertEqual(challenge.message, "请输入验证码")
+                XCTAssertEqual(challenge.verificationMD5?.value, "fixture-vcode-md5")
+            }
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/c/c/post/add", id: harness.id), 1)
+        }
+
+        // 5. Cancellation after addPost dispatch yields outcomeUnknown without retry
+        do {
+            let harness = makeAPI(mode: .holdFinalRequestUntilCancellation)
+            defer { SubmissionURLProtocol.remove(id: harness.id) }
+            let submission = Task {
+                try await harness.api.submitContent(
+                    account: Self.account,
+                    request: makeSubpostImageRequest()
+                )
+            }
+            try await waitForRequest(path: "/c/c/post/add", id: harness.id)
+            submission.cancel()
+            do {
+                _ = try await submission.value
+                XCTFail("Expected outcomeUnknown after cancellation")
+            } catch let error as ContentSubmissionError {
+                XCTAssertEqual(error, .outcomeUnknown)
+            }
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/c/c/post/add", id: harness.id), 1)
+            XCTAssertEqual(SubmissionURLProtocol.count(path: "/mo/q/apubpost", id: harness.id), 0)
+        }
+    }
+
+    private static func multipartDataField(from request: SubmissionRecordedRequest) throws -> Data {
+        let contentType = try XCTUnwrap(request.header(named: "Content-Type"))
+        let boundaryPrefix = "boundary="
+        guard let range = contentType.range(of: boundaryPrefix) else {
+            throw NSError(domain: "Test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing boundary"])
+        }
+        let boundary = String(contentType[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try XCTUnwrap(request.body)
+        let headerMarker = Data("name=\"data\"".utf8)
+        guard let nameRange = body.range(of: headerMarker),
+              let separatorRange = body.range(of: Data("\r\n\r\n".utf8), in: nameRange.upperBound..<body.endIndex) else {
+            throw NSError(domain: "Test", code: 2, userInfo: [NSLocalizedDescriptionKey: "Missing data part"])
+        }
+        let closingMarker = Data("\r\n--\(boundary)".utf8)
+        guard let endRange = body.range(of: closingMarker, in: separatorRange.upperBound..<body.endIndex) else {
+            throw NSError(domain: "Test", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing closing boundary"])
+        }
+        return Data(body[separatorRange.upperBound..<endRange.lowerBound])
+    }
+
     private func makeAPI(mode: SubmissionStubMode) -> (api: TiebaAPI, id: String) {
         makeAPI(
             mode: mode,
@@ -1765,11 +2034,18 @@ private final class SubmissionURLProtocol: URLProtocol {
             }
 
         case "/c/s/uploadPicture":
-            respond(
-                statusCode: 200,
-                payload: Data(#"{"error_code":0,"picId":"fixture_pic_1"}"#.utf8),
-                contentType: "application/json"
-            )
+            switch mode {
+            case let .uploadResponse(payload):
+                respond(statusCode: 200, payload: payload, contentType: "application/json")
+            case .uploadTransportFailure:
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            default:
+                respond(
+                    statusCode: 200,
+                    payload: Data(#"{"error_code":0,"picId":"fixture_pic_1"}"#.utf8),
+                    contentType: "application/json"
+                )
+            }
 
         case "/c/s/login":
             if case .tbsRefreshFailure = mode {

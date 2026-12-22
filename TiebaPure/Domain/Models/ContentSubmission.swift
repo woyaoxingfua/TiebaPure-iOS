@@ -211,7 +211,19 @@ enum ContentSubmissionPolicy {
     static let maximumTitleCharacters = 64
     static let maximumBodyCharacters = 10_000
     static let maximumImages = 9
+    static let maximumSubpostImages = 1
     static let maximumImageBytes = 10 * 1_024 * 1_024
+
+    static func maximumImages(for kind: ContentSubmissionKind) -> Int {
+        switch kind {
+        case .newThread:
+            return 0
+        case .threadReply:
+            return maximumImages
+        case .postReply, .subpostReply:
+            return maximumSubpostImages
+        }
+    }
     static let maximumPixelDimension = 20_000
     static let maximumPixelCount = 80_000_000
     static let allowedImageMIMETypes: Set<String> = [
@@ -294,8 +306,9 @@ enum ContentSubmissionPolicy {
         guard request.body.count <= maximumBodyCharacters else {
             throw ContentSubmissionValidationError.bodyTooLong(limit: maximumBodyCharacters)
         }
-        guard request.images.count <= maximumImages else {
-            throw ContentSubmissionValidationError.tooManyImages(limit: maximumImages)
+        let imageLimit = maximumImages(for: request.target.kind)
+        guard request.images.count <= imageLimit else {
+            throw ContentSubmissionValidationError.tooManyImages(limit: imageLimit)
         }
     }
 }

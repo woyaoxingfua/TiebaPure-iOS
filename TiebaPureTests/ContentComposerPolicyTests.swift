@@ -61,6 +61,76 @@ final class ContentComposerPolicyTests: XCTestCase {
             ContentComposerPolicy.remainingImageSlots(currentCount: 0, kind: .newThread),
             0
         )
+        XCTAssertEqual(
+            ContentComposerPolicy.remainingImageSlots(currentCount: 0, kind: .postReply),
+            1
+        )
+        XCTAssertEqual(
+            ContentComposerPolicy.remainingImageSlots(currentCount: 1, kind: .postReply),
+            0
+        )
+        XCTAssertEqual(
+            ContentComposerPolicy.remainingImageSlots(currentCount: 0, kind: .subpostReply),
+            1
+        )
+        XCTAssertEqual(
+            ContentComposerPolicy.remainingImageSlots(currentCount: 1, kind: .subpostReply),
+            0
+        )
+    }
+
+    func testSubpostRepliesAllowOneImageAndRejectMoreThanOne() throws {
+        let data = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        ))
+        let image = ContentSubmissionImage(
+            data: data,
+            pixelWidth: 1,
+            pixelHeight: 1,
+            mimeType: "image/png"
+        )
+        for kind in [ContentSubmissionKind.postReply, .subpostReply] {
+            let target = ContentSubmissionTarget(
+                kind: kind,
+                forumID: 1,
+                forumName: "fixture",
+                forumDisplayName: "测试吧",
+                threadID: 2,
+                threadTitle: "测试帖子",
+                parentPostID: 3,
+                parentFloor: 2,
+                subpostID: kind == .subpostReply ? 4 : nil,
+                replyUserID: 5,
+                replyUserDisplayName: "目标用户"
+            )
+            let imageOnly = ContentSubmissionRequest(
+                target: target,
+                title: "",
+                body: "",
+                images: [image]
+            )
+            XCTAssertNil(ContentComposerPolicy.validationMessage(for: imageOnly))
+            XCTAssertNoThrow(try ContentSubmissionPolicy.validateForNetwork(imageOnly))
+
+            let twoImages = ContentSubmissionRequest(
+                target: target,
+                title: "",
+                body: "两张图",
+                images: [image, ContentSubmissionImage(
+                    data: data,
+                    pixelWidth: 1,
+                    pixelHeight: 1,
+                    mimeType: "image/png"
+                )]
+            )
+            XCTAssertEqual(
+                ContentComposerPolicy.validationMessage(for: twoImages),
+                "一次最多添加 1 张图片。"
+            )
+            XCTAssertThrowsError(try ContentSubmissionPolicy.validateForNetwork(twoImages)) { error in
+                XCTAssertEqual(error as? ContentSubmissionValidationError, .tooManyImages(limit: 1))
+            }
+        }
     }
 
     func testEmoticonInsertionSeparatesTokenFromExistingText() {

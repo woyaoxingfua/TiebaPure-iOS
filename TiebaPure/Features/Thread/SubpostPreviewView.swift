@@ -82,6 +82,22 @@ enum SubpostPreviewLayout {
     static let openAllHitExpansion = (openAllHitHeight - openAllVisualMinHeight) / 2
 }
 
+enum SubpostPreviewImagePolicy {
+    static let maximumThumbnailCount = 3
+    static let thumbnailSideLength: CGFloat = 72
+
+    static func previewImages(in blocks: [ContentBlock]) -> [ImageContent] {
+        Array(allImages(in: blocks).prefix(maximumThumbnailCount))
+    }
+
+    static func allImages(in blocks: [ContentBlock]) -> [ImageContent] {
+        blocks.compactMap { block in
+            if case let .image(image) = block { return image }
+            return nil
+        }
+    }
+}
+
 struct SubpostInlineRow: View {
     @Environment(\.readingPreferences) private var readingPreferences
 
@@ -91,25 +107,47 @@ struct SubpostInlineRow: View {
     var onOpenUser: ((UserSummary) -> Void)?
 
     var body: some View {
-        InlineContentText(
-            blocks: subpost.blocks,
-            style: .subpost,
-            lineLimit: lineLimit,
-            readerFontSize: readingPreferences.fontSize,
-            readerFontFamily: readingPreferences.fontFamily,
-            readerLineSpacing: readingPreferences.lineSpacing,
-            prefixParts: SubpostInlinePrefix.parts(
-                author: subpost.author,
-                isThreadAuthor: isThreadAuthor
-            ),
-            allowsTextSelection: ThreadContentInteractionPolicy.allowsTextSelection(
-                for: lineLimit
-            ),
-            accessibilityIdentifier: "thread-subpost-preview-text",
-            onOpenUser: onOpenUser
-        )
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let allImages = SubpostPreviewImagePolicy.allImages(in: subpost.blocks)
+        let previewImages = Array(allImages.prefix(SubpostPreviewImagePolicy.maximumThumbnailCount))
+
+        VStack(alignment: .leading, spacing: TiebaPureTheme.Spacing.xs) {
+            InlineContentText(
+                blocks: subpost.blocks,
+                style: .subpost,
+                lineLimit: lineLimit,
+                readerFontSize: readingPreferences.fontSize,
+                readerFontFamily: readingPreferences.fontFamily,
+                readerLineSpacing: readingPreferences.lineSpacing,
+                prefixParts: SubpostInlinePrefix.parts(
+                    author: subpost.author,
+                    isThreadAuthor: isThreadAuthor
+                ),
+                allowsTextSelection: ThreadContentInteractionPolicy.allowsTextSelection(
+                    for: lineLimit
+                ),
+                showsInlineImagePlaceholder: true,
+                accessibilityIdentifier: "thread-subpost-preview-text",
+                onOpenUser: onOpenUser
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if previewImages.isEmpty == false {
+                HStack(spacing: TiebaPureTheme.Spacing.xs) {
+                    ForEach(Array(previewImages.enumerated()), id: \.offset) { index, image in
+                        ImageViewer(
+                            image: image,
+                            galleryImages: allImages,
+                            galleryIndex: index,
+                            presentationStyle: .compactThumbnail(
+                                sideLength: SubpostPreviewImagePolicy.thumbnailSideLength
+                            )
+                        )
+                    }
+                }
+                .accessibilityIdentifier("thread-subpost-preview-images")
+            }
+        }
     }
 
     private var isThreadAuthor: Bool {

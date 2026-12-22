@@ -1357,7 +1357,24 @@ private actor FixtureRequestState {
             displayName: account.displayName,
             portrait: account.portrait
         )
-        let blocks = TiebaEmoticon.blocks(from: request.body)
+        let textBlocks = TiebaEmoticon.blocks(from: request.body)
+        let imageBlocks: [ContentBlock] = request.images.map { image in
+            .image(ImageContent(
+                thumbnailURL: nil,
+                originalURL: nil,
+                width: image.pixelWidth,
+                height: image.pixelHeight,
+                showOriginalButton: false
+            ))
+        }
+        let bodyBlocks: [ContentBlock]
+        if textBlocks.isEmpty == false {
+            bodyBlocks = textBlocks + imageBlocks
+        } else if imageBlocks.isEmpty == false {
+            bodyBlocks = imageBlocks
+        } else {
+            bodyBlocks = [.text(request.body)]
+        }
         switch request.target.kind {
         case .newThread:
             let threadID = nextThreadID
@@ -1372,7 +1389,7 @@ private actor FixtureRequestState {
                 forumName: request.target.forumName,
                 replyCount: 0,
                 viewCount: 1,
-                blocks: blocks.isEmpty ? [.text(request.body)] : blocks
+                blocks: bodyBlocks
             )
             submittedThreadValues[threadID] = thread
             submittedMainPostValues[threadID] = Post(
@@ -1382,7 +1399,7 @@ private actor FixtureRequestState {
                 author: author,
                 ipAddress: "夹具",
                 createdAt: Date(),
-                blocks: blocks.isEmpty ? [.text(request.body)] : blocks,
+                blocks: bodyBlocks,
                 subpostCount: 0,
                 likeCount: 0,
                 previewSubposts: []
@@ -1399,7 +1416,7 @@ private actor FixtureRequestState {
                 author: author,
                 ipAddress: "夹具",
                 createdAt: Date(),
-                blocks: blocks.isEmpty ? [.text(request.body)] : blocks,
+                blocks: bodyBlocks,
                 subpostCount: 0,
                 likeCount: 0,
                 previewSubposts: []
@@ -1419,9 +1436,9 @@ private actor FixtureRequestState {
                     .text("回复 "),
                     .mention(userID: request.target.replyUserID, text: replyUserDisplayName),
                     .text("：")
-                ] + (blocks.isEmpty ? [.text(request.body)] : blocks)
+                ] + bodyBlocks
             } else {
-                visibleBlocks = blocks.isEmpty ? [.text(request.body)] : blocks
+                visibleBlocks = bodyBlocks
             }
             let subpost = Subpost(
                 id: postID,

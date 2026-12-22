@@ -217,7 +217,7 @@ struct ContentComposerView: View {
                 Text("图片")
                     .font(.headline)
                 Spacer(minLength: 12)
-                Text("\(attachments.count)/\(ContentSubmissionPolicy.maximumImages)")
+                Text("\(attachments.count)/\(ContentComposerPolicy.maximumImages(for: target.kind))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -779,7 +779,7 @@ enum ContentComposerPolicy {
     }
 
     static func maximumImages(for kind: ContentSubmissionKind) -> Int {
-        kind == .newThread ? 0 : ContentSubmissionPolicy.maximumImages
+        ContentSubmissionPolicy.maximumImages(for: kind)
     }
 
     static func remainingImageSlots(currentCount: Int, kind: ContentSubmissionKind) -> Int {

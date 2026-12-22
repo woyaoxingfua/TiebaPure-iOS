@@ -3,12 +3,18 @@ import UIKit
 import Combine
 
 struct ImageViewer: View {
+    enum PresentationStyle: Equatable {
+        case standard
+        case compactThumbnail(sideLength: CGFloat = 72)
+    }
+
     @Environment(\.readingPreferences) private var readingPreferences
     @Environment(\.displayScale) private var displayScale
 
     let image: ImageContent
     let galleryImages: [ImageContent]
     let galleryIndex: Int
+    let presentationStyle: PresentationStyle
 
     @State private var inlineLoadState: TiebaRemoteImageLoadState = .empty
     @State private var inlineRetryTrigger = 0
@@ -20,11 +26,13 @@ struct ImageViewer: View {
     init(
         image: ImageContent,
         galleryImages: [ImageContent]? = nil,
-        galleryIndex: Int = 0
+        galleryIndex: Int = 0,
+        presentationStyle: PresentationStyle = .standard
     ) {
         self.image = image
         self.galleryImages = galleryImages ?? [image]
         self.galleryIndex = galleryIndex
+        self.presentationStyle = presentationStyle
         let identity = Self.sourceIdentity(for: image)
         previewSourceIdentity = identity
         _previewSource = StateObject(
@@ -42,7 +50,7 @@ struct ImageViewer: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("thread-inline-image")
+                .accessibilityIdentifier(inlineAccessibilityIdentifier)
                 .accessibilityLabel(inlineAccessibilityLabel)
                 .accessibilityHint(inlineAccessibilityHint)
                 .accessibilityAction {
@@ -53,7 +61,18 @@ struct ImageViewer: View {
                     .accessibilityLabel("图片不可用")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ImageViewerOuterFrameModifier(presentationStyle: presentationStyle))
+    }
+
+    private var compactSideLength: CGFloat? {
+        if case let .compactThumbnail(sideLength) = presentationStyle {
+            return sideLength
+        }
+        return nil
+    }
+
+    private var inlineAccessibilityIdentifier: String {
+        compactSideLength == nil ? "thread-inline-image" : "thread-subpost-preview-image"
     }
 
     private var previewURL: URL? {
@@ -105,8 +124,10 @@ struct ImageViewer: View {
 
     private var inlineImage: some View {
         Color.clear
-        .aspectRatio(inlineAspectRatio, contentMode: .fit)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ImageViewerSizingModifier(
+            presentationStyle: presentationStyle,
+            aspectRatio: inlineAspectRatio
+        ))
         .overlay {
             GeometryReader { proxy in
                 ZStack {
@@ -145,10 +166,11 @@ struct ImageViewer: View {
 
                 if mediaRequestPolicy.loadsAutomatically == false,
                    inlineLoadState == .empty {
+                    let isCompact = compactSideLength != nil
                     Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 30, weight: .medium))
+                        .font(.system(size: isCompact ? 22 : 30, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: isCompact ? 34 : 44, height: isCompact ? 34 : 44)
                         .background(.regularMaterial, in: Circle())
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -166,7 +188,7 @@ struct ImageViewer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
 
-                if isTallImage {
+                if compactSideLength == nil, isTallImage {
                     Text("查看原图")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
@@ -181,7 +203,6 @@ struct ImageViewer: View {
             }
             }
         }
-        .frame(maxHeight: InlineImageLayoutPolicy.maximumInlineHeight)
         .clipShape(RoundedRectangle(cornerRadius: TiebaPureTheme.Radius.media, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: TiebaPureTheme.Radius.media, style: .continuous))
         .clipped()
@@ -189,16 +210,17 @@ struct ImageViewer: View {
 
     private var imagePlaceholder: some View {
         Color.clear
-        .aspectRatio(inlineAspectRatio, contentMode: .fit)
-        .frame(maxHeight: InlineImageLayoutPolicy.maximumInlineHeight)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ImageViewerSizingModifier(
+            presentationStyle: presentationStyle,
+            aspectRatio: inlineAspectRatio
+        ))
         .overlay {
             ZStack {
                 RoundedRectangle(cornerRadius: TiebaPureTheme.Radius.media, style: .continuous)
                     .fill(TiebaPureTheme.ColorToken.readerTertiarySurface)
 
                 Image(systemName: "photo")
-                    .font(.system(size: 28))
+                    .font(.system(size: compactSideLength == nil ? 28 : 22))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
@@ -4644,5 +4666,39 @@ enum FullScreenImageSwipePolicy {
             return currentIndex < totalCount - 1 ? .next : .none
         }
         return currentIndex > 0 ? .previous : .none
+    }
+}
+
+
+private struct ImageViewerOuterFrameModifier: ViewModifier {
+    let presentationStyle: ImageViewer.PresentationStyle
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch presentationStyle {
+        case .standard:
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        case .compactThumbnail:
+            content
+        }
+    }
+}
+
+private struct ImageViewerSizingModifier: ViewModifier {
+    let presentationStyle: ImageViewer.PresentationStyle
+    let aspectRatio: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch presentationStyle {
+        case .standard:
+            content
+                .aspectRatio(aspectRatio, contentMode: .fit)
+                .frame(maxHeight: InlineImageLayoutPolicy.maximumInlineHeight)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case let .compactThumbnail(sideLength):
+            content
+                .frame(width: sideLength, height: sideLength)
+        }
     }
 }

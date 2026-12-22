@@ -81,3 +81,91 @@ final class TallImageLayoutTests: XCTestCase {
         XCTAssertTrue(InlineImageLayoutPolicy.isTall(image))
     }
 }
+
+
+final class SubpostPreviewImageTests: XCTestCase {
+    func testInlineContentTextRendersImagePlaceholderOnlyWhenEnabled() {
+        let image = ImageContent(
+            thumbnailURL: URL(string: "https://image.example/thumb.jpg"),
+            originalURL: URL(string: "https://image.example/origin.jpg"),
+            width: 800,
+            height: 600,
+            showOriginalButton: false
+        )
+        let author = UserSummary(id: 9, name: "u", displayName: "发图用户", portrait: "")
+
+        let defaultText = InlineContentText(
+            blocks: [.image(image)],
+            style: .subpost,
+            prefixParts: [.user(author), .text(": ")]
+        )
+        XCTAssertFalse(defaultText.attributedString().string.contains("[图片]"))
+        XCTAssertFalse(defaultText.accessibilityText().contains("[图片]"))
+
+        let imageOnly = InlineContentText(
+            blocks: [.image(image)],
+            style: .subpost,
+            prefixParts: [.user(author), .text(": ")],
+            showsInlineImagePlaceholder: true
+        )
+        XCTAssertEqual(imageOnly.attributedString().string, "发图用户: [图片]")
+        XCTAssertEqual(imageOnly.accessibilityText(), "发图用户: [图片]")
+
+        let mixed = InlineContentText(
+            blocks: [.text("看这张 "), .image(image)],
+            style: .subpost,
+            prefixParts: [.user(author), .text(": ")],
+            showsInlineImagePlaceholder: true
+        )
+        XCTAssertEqual(mixed.attributedString().string, "发图用户: 看这张 [图片]")
+        XCTAssertEqual(mixed.accessibilityText(), "发图用户: 看这张 [图片]")
+    }
+
+    func testSubpostPreviewImagePolicyExtractsAndCapsThumbnails() {
+        let images = (1...5).map { index in
+            ImageContent(
+                thumbnailURL: URL(string: "https://image.example/thumb-\(index).jpg"),
+                originalURL: URL(string: "https://image.example/origin-\(index).jpg"),
+                width: 400,
+                height: 300,
+                showOriginalButton: false
+            )
+        }
+        let blocks: [ContentBlock] = [.text("多图")] + images.map(ContentBlock.image)
+        XCTAssertEqual(SubpostPreviewImagePolicy.allImages(in: blocks).count, 5)
+        XCTAssertEqual(SubpostPreviewImagePolicy.previewImages(in: blocks).count, 3)
+        XCTAssertEqual(
+            SubpostPreviewImagePolicy.previewImages(in: blocks).map(\.thumbnailURL),
+            images.prefix(3).map(\.thumbnailURL)
+        )
+    }
+
+    func testPostMapperSubpostMapsImageContentBlock() {
+        var text = Tieba_PbContent()
+        text.type = 0
+        text.text = "看看图"
+
+        var image = Tieba_PbContent()
+        image.type = 3
+        image.cdnSrc = "https://image.example/sub-thumb.jpg"
+        image.originSrc = "https://image.example/sub-origin.jpg"
+        image.bsize = "640,480"
+        image.showOriginalBtn = 1
+
+        var subpost = Tieba_SubPostList()
+        subpost.id = 777
+        subpost.authorID = 8
+        subpost.content = [text, image]
+
+        let mapped = PostMapper.subpost(subpost, usersByID: [:])
+        XCTAssertEqual(mapped.blocks.count, 2)
+        guard case let .image(content) = mapped.blocks[1] else {
+            return XCTFail("Expected mapped image block")
+        }
+        XCTAssertEqual(content.thumbnailURL?.absoluteString, "https://image.example/sub-thumb.jpg")
+        XCTAssertEqual(content.originalURL?.absoluteString, "https://image.example/sub-origin.jpg")
+        XCTAssertEqual(content.width, 640)
+        XCTAssertEqual(content.height, 480)
+        XCTAssertTrue(content.showOriginalButton)
+    }
+}

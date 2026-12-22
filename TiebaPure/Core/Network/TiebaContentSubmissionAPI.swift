@@ -910,7 +910,82 @@ extension TiebaAPI {
         if request.target.kind == .newThread {
             return try await submitWebThread(account: account, request: request)
         }
+        if shouldSubmitAppProtobufReply(for: request) {
+            return try await submitAppReply(account: account, request: request)
+        }
         return try await submitWebReply(account: account, request: request)
+    }
+
+    private func shouldSubmitAppProtobufReply(for request: ContentSubmissionRequest) -> Bool {
+        switch request.target.kind {
+        case .postReply, .subpostReply:
+            return request.images.isEmpty == false
+        case .newThread, .threadReply:
+            return false
+        }
+    }
+
+    private func submitAppReply(
+        account: Account,
+        request: ContentSubmissionRequest
+    ) async throws -> ContentSubmissionReceipt {
+        let bootstrap: TiebaPostingBootstrapResult
+        do {
+            bootstrap = try await postingBootstrap.bootstrap(bduss: account.bduss)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch where Task.isCancelled {
+            throw CancellationError()
+        } catch let error as TiebaPostingBootstrapError {
+            if error.invalidatesPostingSession {
+                throw ContentSubmissionError.sessionExpired
+            }
+            throw error
+        } catch {
+            throw error
+        }
+        try Task.checkCancellation()
+
+        let uploadedImages = try await uploadImages(
+            request.images,
+            account: account,
+            bootstrap: bootstrap
+        )
+        try Task.checkCancellation()
+
+        let refreshedTBS: String
+        do {
+            refreshedTBS = try await strictlyRefreshedPostingTBS(for: account)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as TiebaAPIError {
+            if case .sessionExpired = error {
+                throw ContentSubmissionError.sessionExpired
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+
+        let protobuf = try TiebaContentSubmissionRequestFactory.addPost(
+            account: account,
+            tbs: refreshedTBS,
+            request: request,
+            uploadedImages: uploadedImages,
+            bootstrap: bootstrap,
+            requestBuilder: requestBuilder
+        )
+        let multipart = try requestBuilder.multipart(
+            protobuf: protobuf,
+            account: account,
+            includeSToken: false
+        )
+        let response: Tieba_AddPostResponse = try await sendFinalMutation(
+            endpoint: .addPost,
+            body: multipart.body,
+            contentType: multipart.contentType,
+            headers: TiebaContentSubmissionRequestFactory.postProtobufHeaders(bootstrap: bootstrap)
+        )
+        return try response.submissionReceipt(for: request.target)
     }
 
     func strictlyRefreshedPostingTBS(for account: Account) async throws -> String {

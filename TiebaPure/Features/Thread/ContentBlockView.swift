@@ -1067,6 +1067,7 @@ struct InlineContentText: UIViewRepresentable {
     var highlightKeyword: String?
     var allowsLinkInteraction = true
     var allowsTextSelection = false
+    var showsInlineImagePlaceholder = false
     var accessibilityIdentifier: String?
     var onOpenUser: ((UserSummary) -> Void)?
     var onPlainTextTap: (() -> Void)?
@@ -1084,6 +1085,7 @@ struct InlineContentText: UIViewRepresentable {
         var prefixParts: [PrefixPart]
         var highlightKeyword: String?
         var userLinksEnabled: Bool
+        var showsInlineImagePlaceholder: Bool
         var fontName: String
         var fontPointSize: CGFloat
         var fontLineHeight: CGFloat
@@ -1348,6 +1350,7 @@ struct InlineContentText: UIViewRepresentable {
             prefixParts: prefixParts,
             highlightKeyword: highlightKeyword,
             userLinksEnabled: onOpenUser != nil,
+            showsInlineImagePlaceholder: showsInlineImagePlaceholder,
             fontName: font.fontName,
             fontPointSize: font.pointSize,
             fontLineHeight: font.lineHeight
@@ -1438,7 +1441,11 @@ struct InlineContentText: UIViewRepresentable {
                 result.append(emoticonAttachment(for: code, font: font, attributes: baseAttributes))
             case .voice:
                 result.append(NSAttributedString(string: "[语音]", attributes: baseAttributes))
-            case .image, .video:
+            case .image:
+                if showsInlineImagePlaceholder {
+                    result.append(NSAttributedString(string: "[图片]", attributes: baseAttributes))
+                }
+            case .video:
                 break
             }
         }
@@ -1474,7 +1481,11 @@ struct InlineContentText: UIViewRepresentable {
                 result.append(TiebaEmoticon.displayText(for: code))
             case .voice:
                 result.append("[语音]")
-            case .image, .video:
+            case .image:
+                if showsInlineImagePlaceholder {
+                    result.append("[图片]")
+                }
+            case .video:
                 break
             }
         }
