@@ -21,7 +21,10 @@ jobs:
   # Keep one stable check name for branch protection. This follows the common
   # open-source client pattern: tests, a small UI smoke set, and a release build.
   ci-ok:
-    runs-on: macos-26
+    # Use the Intel macOS 26 image for this fork: both images provide Xcode
+    # 26.6 and the iOS 26.5 runtime, while the arm64 queue can be unavailable
+    # under GitHub-hosted capacity constraints.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
