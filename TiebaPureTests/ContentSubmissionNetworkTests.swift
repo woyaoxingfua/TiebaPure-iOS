@@ -1467,6 +1467,7 @@ final class ContentSubmissionNetworkIntegrationTests: XCTestCase {
 
             let mutation = try XCTUnwrap(SubmissionURLProtocol.records(id: harness.id).last)
             XCTAssertEqual(mutation.header(named: "x_bd_data_type"), "protobuf")
+            XCTAssertTrue(mutation.header(named: "User-Agent")?.hasPrefix("tieba/26.0.1.0 ") == true)
             XCTAssertEqual(Self.queryFields(from: mutation)["cmd"], "309731")
             let protobufData = try Self.multipartDataField(from: mutation)
             let decoded = try Tieba_AddPostRequest(serializedBytes: protobufData)
@@ -1477,6 +1478,14 @@ final class ContentSubmissionNetworkIntegrationTests: XCTestCase {
             XCTAssertEqual(decoded.data.isPictxt, "1")
             XCTAssertEqual(decoded.data.content, expectedContent)
             XCTAssertEqual(decoded.data.common.tbs, "fresh-tbs")
+            XCTAssertEqual(decoded.data.common.clientVersion, "26.0.1.0")
+            XCTAssertTrue(decoded.data.common.userAgent.hasPrefix("tieba/26.0.1.0 "))
+
+            let upload = try XCTUnwrap(SubmissionURLProtocol.records(id: harness.id).first)
+            XCTAssertTrue(upload.header(named: "User-Agent")?.hasPrefix("tieba/26.0.1.0 ") == true)
+            let uploadBody = try XCTUnwrap(upload.body)
+            let clientVersionField = Data("name=\"_client_version\"\r\n\r\n26.0.1.0\r\n".utf8)
+            XCTAssertNotNil(uploadBody.range(of: clientVersionField))
 
             switch kind {
             case .postReply:
@@ -1491,6 +1500,46 @@ final class ContentSubmissionNetworkIntegrationTests: XCTestCase {
                 XCTFail("Unexpected kind")
             }
         }
+    }
+
+    func testThreadPageAndSubpostRequestsUsePbV26ClientVersion() async throws {
+        var pageResponse = Tieba_PbPage_PbPageResponse()
+        pageResponse.data = Tieba_PbPage_PbPageResponseData()
+        let pageHarness = makeAPI(mode: .rawResponse(try pageResponse.serializedData()))
+        defer { SubmissionURLProtocol.remove(id: pageHarness.id) }
+
+        _ = try await pageHarness.api.threadPage(
+            account: Self.account,
+            threadID: 1001,
+            page: 1
+        )
+        let pageRequest = try XCTUnwrap(SubmissionURLProtocol.records(id: pageHarness.id).last)
+        XCTAssertEqual(pageRequest.path, "/c/f/pb/page")
+        let pageProto = try Tieba_PbPage_PbPageRequest(
+            serializedBytes: try Self.multipartDataField(from: pageRequest)
+        )
+        XCTAssertEqual(pageProto.data.common.clientVersion, "26.0.1.0")
+        XCTAssertEqual(pageProto.data.common.userAgent, "tieba/26.0.1.0")
+
+        var floorResponse = Tieba_PbFloor_PbFloorResponse()
+        floorResponse.data = Tieba_PbFloor_PbFloorResponseData()
+        let floorHarness = makeAPI(mode: .rawResponse(try floorResponse.serializedData()))
+        defer { SubmissionURLProtocol.remove(id: floorHarness.id) }
+
+        _ = try await floorHarness.api.subposts(
+            account: Self.account,
+            threadID: 1001,
+            postID: 2002,
+            forumID: 100,
+            page: 1
+        )
+        let floorRequest = try XCTUnwrap(SubmissionURLProtocol.records(id: floorHarness.id).last)
+        XCTAssertEqual(floorRequest.path, "/c/f/pb/floor")
+        let floorProto = try Tieba_PbFloor_PbFloorRequest(
+            serializedBytes: try Self.multipartDataField(from: floorRequest)
+        )
+        XCTAssertEqual(floorProto.data.common.clientVersion, "26.0.1.0")
+        XCTAssertEqual(floorProto.data.common.userAgent, "tieba/26.0.1.0")
     }
 
     func testSubpostImageReplyRejectsTwoImagesBeforeBootstrapOrNetwork() async throws {
@@ -1943,6 +1992,7 @@ private actor CountingSubmissionPostingBootstrap: TiebaPostingBootstrapping {
 }
 
 private enum SubmissionStubMode: Sendable {
+    case rawResponse(Data)
     case finalResponse(Data)
     case uploadResponse(Data)
     case uploadTransportFailure
@@ -2018,6 +2068,11 @@ private final class SubmissionURLProtocol: URLProtocol {
             return
         }
 
+        if case let .rawResponse(payload) = mode {
+            respond(statusCode: 200, payload: payload)
+            return
+        }
+
         switch url.path {
         case "/mo/q/cooluploadpic":
             switch mode {
@@ -2073,7 +2128,7 @@ private final class SubmissionURLProtocol: URLProtocol {
                 respond(statusCode: 200, payload: Data([0x0f]))
             case .holdFinalRequestUntilCancellation:
                 break
-            case .tbsRefreshFailure, .tbsResponse, .uploadResponse, .uploadTransportFailure:
+            case .rawResponse, .tbsRefreshFailure, .tbsResponse, .uploadResponse, .uploadTransportFailure:
                 client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             }
 

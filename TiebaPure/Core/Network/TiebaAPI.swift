@@ -520,7 +520,10 @@ extension TiebaAPI {
     ) async throws -> ThreadPage {
         let requestPage = try TiebaRequestValuePolicy.signedPage(page)
         var requestData = Tieba_PbPage_PbPageRequestData()
-        requestData.common = requestBuilder.common(account: account)
+        // Baidu downgrades subpost images to plain "[图片]" text for
+        // `_client_version <= 22.5.1.0`; PbPage needs 23.0.1.0+ to receive
+        // standard image content blocks.
+        requestData.common = requestBuilder.common(account: account, clientVersion: .v26)
         requestData.kz = threadID
         requestData.pn = requestPage
         requestData.r = Int32(sortType.rawValue)
@@ -572,7 +575,9 @@ extension TiebaAPI {
         let requestPostID = try TiebaRequestValuePolicy.signedIdentifier(postID)
         let requestSubpostID = try TiebaRequestValuePolicy.signedIdentifier(subpostID)
         var requestData = Tieba_PbFloor_PbFloorRequestData()
-        requestData.common = requestBuilder.common(account: account)
+        // PbFloor has the same client-version gate as PbPage for subpost
+        // image blocks, so keep both reads on the same app version.
+        requestData.common = requestBuilder.common(account: account, clientVersion: .v26)
         requestData.forumID = forumID
         requestData.kz = threadID
         requestData.pid = requestPostID

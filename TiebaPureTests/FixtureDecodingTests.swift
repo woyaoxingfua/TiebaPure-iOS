@@ -780,7 +780,7 @@ final class FixtureDecodingTests: XCTestCase {
     private static func publishingCommonRequest() -> Tieba_CommonRequest {
         var common = Tieba_CommonRequest()
         common.clientType = 2
-        common.clientVersion = "12.35.1.0"
+        common.clientVersion = "26.0.1.0"
         common.clientID = "wire-client-id"
         common.phoneImei = "000000000000000"
         common.from = "1008621x"

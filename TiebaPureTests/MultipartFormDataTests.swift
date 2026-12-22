@@ -100,4 +100,18 @@ final class MultipartFormDataTests: XCTestCase {
         XCTAssertEqual(common.scrH, 2556)
         XCTAssertEqual(common.scrDip, 3)
     }
+
+    func testCommonRequestCanRequestNewerClientVersion() {
+        let builder = TiebaRequestBuilder(
+            screenScale: 3,
+            screenWidth: 1179,
+            screenHeight: 2556,
+            clientID: "client"
+        )
+
+        let common = builder.common(account: nil, clientVersion: .v26)
+
+        XCTAssertEqual(common.clientVersion, "26.0.1.0")
+        XCTAssertEqual(common.userAgent, "tieba/26.0.1.0")
+    }
 }
