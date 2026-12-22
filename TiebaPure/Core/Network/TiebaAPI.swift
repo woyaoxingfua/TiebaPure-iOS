@@ -560,7 +560,13 @@ extension TiebaAPI {
         )
         try validateTiebaError(response.error)
         guard response.hasData else { throw TiebaAPIError.emptyResponse }
-        return PostMapper.threadPage(from: response)
+        let page = PostMapper.threadPage(from: response)
+        return try await repairingDegradedSubpostPreviews(
+            in: page,
+            account: account,
+            fallbackThreadID: threadID,
+            fallbackForumID: forumID
+        )
     }
 
     func subposts(
@@ -615,6 +621,98 @@ extension TiebaAPI {
         // applies the current blocklist after using this raw count to decide
         // whether the next page may exist.
         return protos.map { PostMapper.subpost($0, usersByID: usersByID) }
+    }
+
+    /// Some server responses can still flatten subpost images into a plain
+    /// `[图片]` text block. When that happens for preview subposts, recover the
+    /// structured image blocks from PbFloor so images remain visible and
+    /// tappable even when a post has three or fewer replies and therefore no
+    /// "查看全部" entry point.
+    private func repairingDegradedSubpostPreviews(
+        in page: ThreadPage,
+        account: Account?,
+        fallbackThreadID: Int64,
+        fallbackForumID: Int64?
+    ) async throws -> ThreadPage {
+        let threadID = page.thread.id != 0 ? page.thread.id : fallbackThreadID
+        let forumID = page.forum.id != 0 ? page.forum.id : (fallbackForumID ?? 0)
+        var repaired = page
+        if let mainPost = repaired.mainPost {
+            repaired.mainPost = try await repairingDegradedSubpostPreviews(
+                in: mainPost,
+                account: account,
+                threadID: threadID,
+                forumID: forumID
+            )
+        }
+        var posts = repaired.posts
+        for index in posts.indices {
+            posts[index] = try await repairingDegradedSubpostPreviews(
+                in: posts[index],
+                account: account,
+                threadID: threadID,
+                forumID: forumID
+            )
+        }
+        repaired.posts = posts
+        return repaired
+    }
+
+    private func repairingDegradedSubpostPreviews(
+        in post: Post,
+        account: Account?,
+        threadID: Int64,
+        forumID: Int64
+    ) async throws -> Post {
+        let degradedIDs = post.previewSubposts
+            .filter(Self.previewSubpostNeedsRepair)
+            .map(\.id)
+        guard degradedIDs.isEmpty == false, threadID > 0, post.id > 0 else { return post }
+
+        var resolvedByID: [UInt64: Subpost] = [:]
+        for subpostID in degradedIDs {
+            if resolvedByID[subpostID] != nil { continue }
+            let loaded: [Subpost]
+            do {
+                loaded = try await subposts(
+                    account: account,
+                    threadID: threadID,
+                    postID: post.id,
+                    forumID: forumID,
+                    page: 1,
+                    subpostID: subpostID
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                continue
+            }
+            for subpost in loaded {
+                resolvedByID[subpost.id] = subpost
+            }
+        }
+        guard resolvedByID.isEmpty == false else { return post }
+        var repaired = post
+        repaired.previewSubposts = post.previewSubposts.map { preview in
+            guard Self.previewSubpostNeedsRepair(preview),
+                  let replacement = resolvedByID[preview.id] else {
+                return preview
+            }
+            return replacement
+        }
+        return repaired
+    }
+
+    private static func previewSubpostNeedsRepair(_ subpost: Subpost) -> Bool {
+        let hasImage = subpost.blocks.contains { block in
+            if case .image = block { return true }
+            return false
+        }
+        guard hasImage == false else { return false }
+        return subpost.blocks.contains { block in
+            guard case let .text(text) = block else { return false }
+            return text.contains("[图片]")
+        }
     }
 
     static func shouldFallbackFromForumProtobuf(_ error: Error) -> Bool {

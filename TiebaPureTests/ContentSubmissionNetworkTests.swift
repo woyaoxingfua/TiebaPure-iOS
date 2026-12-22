@@ -1542,6 +1542,108 @@ final class ContentSubmissionNetworkIntegrationTests: XCTestCase {
         XCTAssertEqual(floorProto.data.common.userAgent, "tieba/26.0.1.0")
     }
 
+    func testThreadPageRepairsDegradedSubpostImagePreviewFromFloor() async throws {
+        var author = Tieba_User()
+        author.id = 42
+        author.name = "author"
+        author.nameShow = "猫头鹰"
+
+        var forum = Tieba_SimpleForum()
+        forum.id = 100
+        forum.name = "搬石"
+
+        var thread = Tieba_ThreadInfo()
+        thread.id = 11312264614
+        thread.title = "搬石"
+        thread.author = author
+
+        var degradedText = Tieba_PbContent()
+        degradedText.type = 0
+        degradedText.text = "回复 云腾与谷 :[图片]"
+
+        var preview = Tieba_SubPostList()
+        preview.id = 154281057279
+        preview.authorID = author.id
+        preview.author = author
+        preview.floor = 2
+        preview.content = [degradedText]
+
+        var post = Tieba_Post()
+        post.id = 154278665808
+        post.tid = 11312264614
+        post.floor = 17
+        post.author = author
+        post.subPostNumber = 3
+        post.subPostList.subPostList = [preview]
+
+        var pageData = Tieba_PbPage_PbPageResponseData()
+        pageData.forum = forum
+        pageData.thread = thread
+        pageData.postList = [post]
+        pageData.page.currentPage = 1
+        pageData.page.totalPage = 1
+
+        var pageResponse = Tieba_PbPage_PbPageResponse()
+        pageResponse.data = pageData
+
+        var floorText = Tieba_PbContent()
+        floorText.type = 0
+        floorText.text = "回复 云腾与谷 :"
+
+        var floorImage = Tieba_PbContent()
+        floorImage.type = 3
+        floorImage.cdnSrc = "https://tiebapic.baidu.com/thumb.jpg"
+        floorImage.originSrc = "https://tiebapic.baidu.com/origin.jpg"
+        floorImage.bsize = "560,320"
+        floorImage.width = 560
+        floorImage.height = 320
+        floorImage.showOriginalBtn = 1
+
+        var floorSubpost = Tieba_SubPostList()
+        floorSubpost.id = 154281057279
+        floorSubpost.authorID = author.id
+        floorSubpost.author = author
+        floorSubpost.floor = 2
+        floorSubpost.content = [floorText, floorImage]
+
+        var floorData = Tieba_PbFloor_PbFloorResponseData()
+        floorData.subpostList = [floorSubpost]
+
+        var floorResponse = Tieba_PbFloor_PbFloorResponse()
+        floorResponse.data = floorData
+
+        let harness = makeAPI(mode: .rawResponses([
+            "/c/f/pb/page": try pageResponse.serializedData(),
+            "/c/f/pb/floor": try floorResponse.serializedData()
+        ]))
+        defer { SubmissionURLProtocol.remove(id: harness.id) }
+
+        let page = try await harness.api.threadPage(
+            account: Self.account,
+            threadID: 11312264614,
+            page: 1,
+            forumID: 100,
+            postID: 154278665808
+        )
+
+        XCTAssertEqual(SubmissionURLProtocol.paths(id: harness.id), [
+            "/c/f/pb/page",
+            "/c/f/pb/floor"
+        ])
+        let repairedPost = try XCTUnwrap(page.posts.first(where: { $0.id == 154278665808 }))
+        let repairedSubpost = try XCTUnwrap(
+            repairedPost.previewSubposts.first(where: { $0.id == 154281057279 })
+        )
+        guard case let .image(image) = repairedSubpost.blocks.last else {
+            return XCTFail("Expected recovered image block")
+        }
+        XCTAssertEqual(image.thumbnailURL?.absoluteString, "https://tiebapic.baidu.com/thumb.jpg")
+        XCTAssertEqual(image.originalURL?.absoluteString, "https://tiebapic.baidu.com/origin.jpg")
+        XCTAssertEqual(image.width, 560)
+        XCTAssertEqual(image.height, 320)
+        XCTAssertTrue(image.showOriginalButton)
+    }
+
     func testSubpostImageReplyRejectsTwoImagesBeforeBootstrapOrNetwork() async throws {
         let imageData = try XCTUnwrap(Data(base64Encoded: Self.onePixelPNGBase64))
         let image = ContentSubmissionImage(
@@ -1993,6 +2095,7 @@ private actor CountingSubmissionPostingBootstrap: TiebaPostingBootstrapping {
 
 private enum SubmissionStubMode: Sendable {
     case rawResponse(Data)
+    case rawResponses([String: Data])
     case finalResponse(Data)
     case uploadResponse(Data)
     case uploadTransportFailure
@@ -2073,6 +2176,15 @@ private final class SubmissionURLProtocol: URLProtocol {
             return
         }
 
+        if case let .rawResponses(payloads) = mode {
+            if let payload = payloads[url.path] {
+                respond(statusCode: 200, payload: payload)
+            } else {
+                respond(statusCode: 404, payload: Data())
+            }
+            return
+        }
+
         switch url.path {
         case "/mo/q/cooluploadpic":
             switch mode {
@@ -2128,7 +2240,7 @@ private final class SubmissionURLProtocol: URLProtocol {
                 respond(statusCode: 200, payload: Data([0x0f]))
             case .holdFinalRequestUntilCancellation:
                 break
-            case .rawResponse, .tbsRefreshFailure, .tbsResponse, .uploadResponse, .uploadTransportFailure:
+            case .rawResponse, .rawResponses, .tbsRefreshFailure, .tbsResponse, .uploadResponse, .uploadTransportFailure:
                 client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             }
 
